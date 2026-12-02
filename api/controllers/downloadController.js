@@ -7,7 +7,7 @@ import pool from "../config/db.js";
 import { createRequire } from "module";
 const require = createRequire(import.meta.url);
 const archiver = require("archiver");
-import { desatrelarHtmlSitexpress, coletarArquivosProjeto } from "../utils/siteAssetHelper.js";
+import { desatrelarHtmlSitexpress, coletarArquivosProjeto, empacotarDiretorioAutossuficiente } from "../utils/siteAssetHelper.js";
 
 function getArchiverInstance() {
   if (archiver && archiver.ZipArchive) {
@@ -31,10 +31,10 @@ export const downloadSite = async (req, res) => {
   try {
     // 1. Busca dados do site no banco (suporta id_projeto, subdominio ou ID numérico)
     const siteRes = await pool.query(
-      `SELECT g.html_content, g.js_content, g.name, g.id_projeto, g.subdominio, s.metadata
+      `SELECT g.user_id, g.html_content, g.js_content, g.name, g.id_projeto, g.subdominio, s.metadata, s.site_url
        FROM generated_sites g
        LEFT JOIN (
-         SELECT DISTINCT ON (id_projeto) id_projeto, metadata 
+         SELECT DISTINCT ON (id_projeto) id_projeto, metadata, site_url 
          FROM public.sites 
          ORDER BY id_projeto, id DESC
        ) s ON s.id_projeto = g.id_projeto
@@ -166,24 +166,119 @@ export const downloadSite = async (req, res) => {
 
               const arquivosBaixados = await fs.readdir(tmpDir);
               if (arquivosBaixados.length > 0) {
+                // Ajusta .htaccess para blindar MIME types de módulos JS/CSS e nunca reescrever /assets/ ou /images/ para index.html
+                const safeHtaccess = `<IfModule mod_mime.c>
+  AddType text/javascript .js .mjs
+  AddType text/css .css
+  AddType image/svg+xml .svg
+  AddType image/webp .webp
+</IfModule>
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteBase /
+  RewriteRule ^index\\.html$ - [L]
+  RewriteCond %{REQUEST_URI} !^/(assets|images)/ [NC]
+  RewriteCond %{REQUEST_URI} !\\.(js|mjs|css|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|eot|mp4|webm|json|xml|txt|map)$ [NC]
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteRule . /index.html [L]
+</IfModule>
+
+<IfModule mod_expires.c>
+  ExpiresActive On
+  ExpiresDefault "access plus 1 month"
+  ExpiresByType text/html "access plus 0 seconds"
+  ExpiresByType text/css "access plus 1 year"
+  ExpiresByType text/javascript "access plus 1 year"
+  ExpiresByType application/javascript "access plus 1 year"
+  ExpiresByType image/webp "access plus 1 year"
+  ExpiresByType image/png "access plus 1 year"
+  ExpiresByType image/svg+xml "access plus 1 year"
+</IfModule>
+
+<IfModule mod_headers.c>
+  <FilesMatch "\\.(js|mjs|css)$">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </FilesMatch>
+  <FilesMatch "\\.(html|xml|txt)$">
+    Header set Cache-Control "public, max-age=0, must-revalidate"
+  </FilesMatch>
+</IfModule>
+`;
+                const existingHtaccessPath = path.join(tmpDir, ".htaccess");
+                let preserveCustomHtaccess = false;
+                if (fsSync.existsSync(existingHtaccessPath)) {
+                  const currentHt = await fs.readFile(existingHtaccessPath, "utf8").catch(() => "");
+                  if (currentHt.includes("api.php") || currentHt.includes("ProxyPass")) {
+                    preserveCustomHtaccess = true;
+                  }
+                }
+                if (!preserveCustomHtaccess) {
+                  await fs.writeFile(existingHtaccessPath, safeHtaccess, "utf8");
+                }
+
+                // Remove referências residuais ao subdomínio provisório *.sitexpres.com.br nos arquivos de SEO
+                const dominioAlvo = (req.query.dominio || "").replace(/^https?:\/\//, "").replace(/\/+$/, "").trim();
+                for (const seoFile of ["index.html", "robots.txt", "sitemap.xml"]) {
+                  const seoFilePath = path.join(tmpDir, seoFile);
+                  if (fsSync.existsSync(seoFilePath)) {
+                    let content = await fs.readFile(seoFilePath, "utf8");
+                    if (dominioAlvo) {
+                      content = content.replace(/https?:\/\/[a-z0-9-]+\.sitexpres\.com\.br/gi, `https://${dominioAlvo}`);
+                      content = content.replace(/[a-z0-9-]+\.sitexpres\.com\.br/gi, dominioAlvo);
+                    } else if (seoFile === "index.html") {
+                      content = content
+                        .replace(/<link[^>]+rel=["']canonical["'][^>]*sitexpres\.com\.br[^>]*>\s*/gi, "")
+                        .replace(/<meta[^>]+property=["']og:url["'][^>]*sitexpres\.com\.br[^>]*>\s*/gi, "");
+                    }
+                    await fs.writeFile(seoFilePath, content, "utf8");
+                  }
+                }
+
+                // Torna o index.html 100% autossuficiente (inline CSS + JS em Base64/Blob + imagens leves em Data URI)
+                // Funciona em qualquer hospedagem, subpasta, localhost e até abrindo direto (file://), sem erros de MIME/CORS!
+                if (!preserveCustomHtaccess) {
+                  try {
+                    await empacotarDiretorioAutossuficiente(tmpDir);
+                  } catch (bundleErr) {
+                    console.warn("⚠️ Aviso ao empacotar HTML autossuficiente:", bundleErr.message);
+                  }
+                }
+
                 res.attachment(`${safeName}-hospedagem.zip`);
                 const archive = getArchiverInstance();
+
+                // Aguarda o envio completo do stream HTTP antes de limpar o tmpDir no finally!
+                const streamFinished = new Promise((resolve, reject) => {
+                  res.on("finish", resolve);
+                  res.on("close", resolve);
+                  archive.on("error", reject);
+                });
+
                 archive.pipe(res);
 
-                // Empacota toda a árvore de diretórios exatamente igual ao gerenciador de arquivos do DirectAdmin!
+                // Empacota toda a árvore de diretórios (incluindo assets/ e images/)
                 archive.directory(tmpDir, false);
 
-                const readmeHospedagem = `ARQUIVOS PARA HOSPEDAGEM (DirectAdmin / cPanel / Apache / Nginx)
-================================================================
-1. Acesse o Gerenciador de Arquivos do DirectAdmin ou cPanel.
-2. Abra a pasta "public_html" do seu domínio.
-3. Envie este arquivo ZIP e descompacte (Extract).
-4. Todas as páginas, rotas de SEO, imagens e assets estão inclusos exatamente como no servidor.
-5. Seu site estará funcionando imediatamente com nota máxima de SEO!
+                const readmeHospedagem = `ARQUIVOS PARA HOSPEDAGEM (DirectAdmin / cPanel / Hostinger / Apache / LiteSpeed)
+================================================================================
+⚠️ ATENÇÃO — PASSO OBRIGATÓRIO PARA NÃO QUEBRAR OS SCRIPTS (PASTA ASSETS/):
+Envie o arquivo .ZIP FECHADO diretamente para dentro da pasta "public_html" e clique
+em "Extract / Extrair" lá dentro do painel da hospedagem!
+NÃO descompacte no seu computador para arrastar apenas os arquivos soltos pelo navegador,
+pois o upload simples de arquivos ignora as subpastas obrigatórias "assets/" e "images/".
+
+PASSO A PASSO:
+1. Acesse o Gerenciador de Arquivos (File Manager) da sua hospedagem.
+2. Abra a pasta "public_html" do seu domínio (e apague arquivos antigos se houver).
+3. Clique em Upload, envie este arquivo .ZIP completo e clique em Extrair (Extract) na raiz da "public_html".
+4. Certifique-se de que as pastas "assets/" e "images/" e o arquivo ".htaccess" estão diretamente dentro de "public_html/".
 `;
                 archive.append(readmeHospedagem, { name: "LEIA-ME-HOSPEDAGEM.txt" });
 
                 await archive.finalize();
+                await streamFinished;
                 baixouDoDirectAdmin = true;
                 clientFTP.close();
                 break;
@@ -207,7 +302,20 @@ export const downloadSite = async (req, res) => {
         }
       }
 
-      // Fallback: se não conseguir conectar ao FTP, empacota o html_content sanitizado + todas as imagens + .htaccess
+      // Fallback 1: se já existir o ZIP compilado em disco (uploads/zips/{id_projeto}.zip), envia direto!
+      const idProj = siteRes.rows[0].id_projeto || id;
+      const prebuiltZips = [
+        path.join(process.cwd(), "uploads", "zips", `${idProj}.zip`),
+        path.join(process.cwd(), "api", "uploads", "zips", `${idProj}.zip`)
+      ];
+      for (const zp of prebuiltZips) {
+        if (fsSync.existsSync(zp)) {
+          res.attachment(`${safeName}-hospedagem.zip`);
+          return res.sendFile(zp);
+        }
+      }
+
+      // Fallback 2: se não conseguir conectar ao FTP e não houver ZIP prévio, empacota o html_content sanitizado + imagens + .htaccess
       res.attachment(`${safeName}-hospedagem.zip`);
       const archive = getArchiverInstance();
       archive.pipe(res);
@@ -217,11 +325,18 @@ export const downloadSite = async (req, res) => {
 
       archive.append(html, { name: "index.html" });
 
-      // .htaccess para DirectAdmin / cPanel não dar erro 404 em rotas internas do React
-      const htaccessContent = `<IfModule mod_rewrite.c>
+      // .htaccess para DirectAdmin / cPanel não dar erro 404 em rotas internas do React nem servir text/html em assets
+      const htaccessContent = `<IfModule mod_mime.c>
+  AddType text/javascript .js .mjs
+  AddType text/css .css
+</IfModule>
+
+<IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteBase /
   RewriteRule ^index\\.html$ - [L]
+  RewriteCond %{REQUEST_URI} !^/(assets|images)/ [NC]
+  RewriteCond %{REQUEST_URI} !\\.(js|mjs|css|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|eot|mp4|webm|json|xml|txt|map)$ [NC]
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteCond %{REQUEST_FILENAME} !-d
   RewriteRule . /index.html [L]
@@ -233,7 +348,7 @@ export const downloadSite = async (req, res) => {
 ================================================================
 1. Acesse o Gerenciador de Arquivos do DirectAdmin ou cPanel.
 2. Abra a pasta "public_html" do seu domínio.
-3. Envie este arquivo ZIP e descompacte (Extract).
+3. Envie este arquivo ZIP fechado e clique em Extrair (Extract) na raiz da "public_html".
 4. Todas as imagens estão inclusas na pasta "images/".
 5. Seu site estará funcionando imediatamente!
 `;
@@ -291,7 +406,7 @@ export const downloadSite = async (req, res) => {
     // Se não for Promax (é um projeto React / Vite)
     if (!isPromaxFiles) {
       const templatePath = path.join(process.cwd(), "templates", "vite-base");
-      if (fs.existsSync(templatePath)) {
+      if (fsSync.existsSync(templatePath)) {
         archive.directory(templatePath, false, (entry) => {
           if (entry.name.startsWith("node_modules") || entry.name.startsWith("dist")) {
             return false;
