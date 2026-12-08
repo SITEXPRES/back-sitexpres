@@ -346,6 +346,85 @@ ${urlsXml}
 </urlset>`;
 }
 
+function escaparHtml(str = '') {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function limparTextoJsx(raw = '') {
+  return String(raw)
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\{[^}]*\}/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function extrairConteudoSemanticoReact(reactCode, rota = '/', siteName = 'Meu Site') {
+  if (!reactCode || typeof reactCode !== 'string') {
+    return { h1: siteName, paragraphs: [], headings: [] };
+  }
+
+  let snippet = reactCode;
+  const rotaEsc = rota.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const routeCompMatch = reactCode.match(new RegExp(`['"]${rotaEsc}['"]\\s*:\\s*([A-Za-z0-9_]+)`));
+  if (routeCompMatch?.[1]) {
+    const fnIdx = reactCode.search(new RegExp(`function\\s+${routeCompMatch[1]}\\b|const\\s+${routeCompMatch[1]}\\s*=`));
+    if (fnIdx !== -1) {
+      snippet = reactCode.slice(fnIdx, fnIdx + 25000);
+    }
+  }
+
+  const h1Match = snippet.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+  const h1 = h1Match ? limparTextoJsx(h1Match[1]) : '';
+
+  const paragraphs = [];
+  for (const m of snippet.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)) {
+    const txt = limparTextoJsx(m[1]);
+    if (txt.length >= 25 && !paragraphs.includes(txt)) {
+      paragraphs.push(txt);
+      if (paragraphs.length >= 4) break;
+    }
+  }
+
+  const headings = [];
+  for (const m of snippet.matchAll(/<h2[^>]*>([\s\S]*?)<\/h2>/gi)) {
+    const txt = limparTextoJsx(m[1]);
+    if (txt.length >= 3 && !headings.includes(txt)) {
+      headings.push(txt);
+      if (headings.length >= 8) break;
+    }
+  }
+
+  return { h1: h1 || siteName, paragraphs, headings };
+}
+
+/**
+ * Cria o arquivo llms.txt na raiz do site para leitura direta por IAs (ChatGPT, Claude, Perplexity).
+ */
+export function gerarLlmsTxt(rotas, siteName, domain, semanticHome = {}) {
+  const baseDomain = (domain || 'sitexpres.com.br').replace(/^https?:\/\//, '').replace(/\/$/, '');
+  const baseUrl = `https://${baseDomain}`;
+  const desc = semanticHome.paragraphs?.[0] || `Site oficial de ${siteName}`;
+  const urlsList = rotas.map(r => {
+    const pathClean = r === '/' ? '/' : `${r.replace(/\/$/, '')}/`;
+    return `- ${baseUrl}${pathClean}`;
+  }).join('\n');
+
+  const headingsList = (semanticHome.headings || []).map(h => `- ${h}`).join('\n');
+
+  return `# ${siteName}
+
+> ${desc}
+
+## URLs Principais
+${urlsList}
+${headingsList ? `\n## Seções\n${headingsList}\n` : ''}`;
+}
+
 /**
  * Pré-renderização semântica dentro do <div id="root">
  * Extrai o H1, parágrafos e lista de planos do componente React para que o HTML inicial
@@ -356,10 +435,26 @@ export function injetarPreRenderSemantico(htmlContent, reactCode, rota = '/', do
     return htmlContent;
   }
 
-  // IMPORTANTE: O pré-render abaixo é específico do site da CloudX. Para sites de clientes, NÃO injetar esse layout!
   const isCloudX = (domain && domain.toLowerCase().includes('cloudx')) || (siteName && siteName.toLowerCase().includes('cloudx'));
   if (!isCloudX) {
-    return htmlContent;
+    const sem = extrairConteudoSemanticoReact(reactCode, rota, siteName || 'Meu Site');
+    const rotas = extrairRotasDoReact(reactCode);
+    const navLinks = rotas.slice(0, 8).map(r => {
+      const label = r === '/' ? 'Início' : r.replace(/^\//, '').replace(/-/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+      return `<a href="${escaparHtml(r)}">${escaparHtml(label)}</a>`;
+    }).join(' ');
+
+    const bodyHtml = `
+    <div id="ssr-semantic-content" style="max-width:1100px;margin:0 auto;padding:32px 20px;font-family:system-ui,-apple-system,sans-serif;">
+      <header><nav aria-label="Navegação">${navLinks}</nav></header>
+      <main>
+        <h1>${escaparHtml(sem.h1)}</h1>
+        ${sem.paragraphs.map(p => `<p>${escaparHtml(p)}</p>`).join('\n        ')}
+        ${sem.headings.length ? `<section>${sem.headings.map(h => `<h2>${escaparHtml(h)}</h2>`).join('\n          ')}</section>` : ''}
+      </main>
+    </div>`.trim();
+
+    return htmlContent.replace('<div id="root"></div>', `<div id="root">${bodyHtml}</div>`);
   }
 
   // Definições semânticas de H1 e subtítulo por rota
@@ -563,15 +658,23 @@ export async function aplicarOtimizacoesDist({ distPath, reactCode, siteName, do
   const rotas = extrairRotasDoReact(reactCode);
   console.log(`[SEO_OPTIMIZER] 🧭 Identificadas ${rotas.length} rotas para geração estática:`, rotas);
 
-  // 1. Gera robots.txt e sitemap.xml
+  // 1. Gera robots.txt, sitemap.xml e llms.txt
   const robotsTxt = gerarRobotsTxt(domain);
   const sitemapXml = gerarSitemapXml(rotas, domain);
+  const semanticHome = extrairConteudoSemanticoReact(reactCode, '/', siteName);
+  const llmsTxt = gerarLlmsTxt(rotas, siteName, domain, semanticHome);
   await fs.writeFile(path.join(distPath, "robots.txt"), robotsTxt, "utf8");
   await fs.writeFile(path.join(distPath, "sitemap.xml"), sitemapXml, "utf8");
-  console.log(`[SEO_OPTIMIZER] ✅ robots.txt e sitemap.xml gerados com sucesso na raiz do dist`);
+  await fs.writeFile(path.join(distPath, "llms.txt"), llmsTxt, "utf8");
+  console.log(`[SEO_OPTIMIZER] ✅ robots.txt, sitemap.xml e llms.txt gerados com sucesso na raiz do dist`);
 
   // 2. Otimiza o index.html da raiz (sincroniza <title> com o React para evitar piscar na aba)
   const metaHome = gerarMetadadosPorRota('/', siteName, domain);
+  const isCloudX = (domain && domain.toLowerCase().includes('cloudx')) || (siteName && siteName.toLowerCase().includes('cloudx'));
+  if (!isCloudX && semanticHome.paragraphs?.[0]) {
+    const rawDesc = semanticHome.paragraphs[0];
+    metaHome.description = rawDesc.length > 155 ? `${rawDesc.slice(0, 152).trim()}...` : rawDesc;
+  }
   if (reactCode && typeof reactCode === 'string') {
     const homeCompMatch = reactCode.match(/const\s+routes\s*=\s*\{[\s\S]*?['"]\/['"]\s*:\s*([A-Za-z0-9_]+)/);
     const homeCompName = homeCompMatch?.[1];
