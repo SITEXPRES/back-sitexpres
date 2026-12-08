@@ -198,6 +198,9 @@ export const downloadSite = async (req, res) => {
 </IfModule>
 
 <IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "SAMEORIGIN"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
   <FilesMatch "\\.(js|mjs|css)$">
     Header set Cache-Control "public, max-age=31536000, immutable"
   </FilesMatch>

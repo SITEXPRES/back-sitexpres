@@ -18,13 +18,25 @@ export function extrairRotasDoReact(reactCode) {
 
   const routesMatch = reactCode.match(/const\s+routes\s*=\s*\{([\s\S]*?)\};/);
   if (routesMatch) {
-    const routeEntries = [...routesMatch[1].matchAll(/['"]([^'"]+)['"]\s*:/g)];
-    for (const [, route] of routeEntries) {
+    // Remove comentários // e /* */ para não indexar rotas comentadas (ex: // '/nova-pagina')
+    const bodySemComentarios = routesMatch[1]
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/.*$/gm, '');
+    const seenComponents = new Set();
+    const routeEntries = [...bodySemComentarios.matchAll(/['"]([^'"]+)['"]\s*:\s*([A-Za-z0-9_]+)/g)];
+    for (const [, route, componentName] of routeEntries) {
       if (!route) continue;
       // Normaliza a rota (remove barra no final duplicada para evitar duplicações no sitemap)
       const cleanRoute = route.startsWith('/') ? route : `/${route}`;
       const canonicalRoute = cleanRoute.endsWith('/') && cleanRoute.length > 1 ? cleanRoute.slice(0, -1) : cleanRoute;
-      if (!rotas.includes(canonicalRoute) && !canonicalRoute.includes(':')) {
+      if (canonicalRoute === '/' || canonicalRoute.includes(':')) {
+        if (canonicalRoute === '/' && componentName) seenComponents.add(componentName);
+        continue;
+      }
+      // Evita incluir aliases duplicados do mesmo componente no sitemap (ex: '/termos' vs '/termos-de-uso')
+      if (componentName && seenComponents.has(componentName)) continue;
+      if (componentName) seenComponents.add(componentName);
+      if (!rotas.includes(canonicalRoute)) {
         rotas.push(canonicalRoute);
       }
     }
@@ -296,21 +308,17 @@ User-agent: Bingbot
 Allow: /
 
 User-agent: GPTBot
-Allow: /
-
+User-agent: OAI-SearchBot
 User-agent: ChatGPT-User
-Allow: /
-
 User-agent: PerplexityBot
-Allow: /
-
+User-agent: Perplexity-User
 User-agent: ClaudeBot
-Allow: /
-
+User-agent: Claude-SearchBot
+User-agent: Claude-User
 User-agent: anthropic-ai
-Allow: /
-
-User-agent: Applebot
+User-agent: Google-Extended
+User-agent: Applebot-Extended
+User-agent: Meta-ExternalAgent
 Allow: /
 
 # Sitemap canônico
