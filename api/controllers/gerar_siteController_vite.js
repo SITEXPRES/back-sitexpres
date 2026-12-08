@@ -387,9 +387,10 @@ REGRAS:
 3. O componente deve ser exportado como 'export default function App() { ... }'.
 4. Crie uma interface moderna, clean, com micro-interações, hover states e design premium.
 5. ÍCONES: NUNCA importe ícones de redes sociais do 'lucide-react' (ex: Facebook, Instagram, Linkedin, Youtube, Twitter). Eles não estão exportados e causarão erro no build! Se precisar, use SVGs inline ou apenas texto (ex: "Instagram").
-6. Imagens e Logos:
+6. Imagens, Avatares e Logos:
    - Se o prompt solicitar imagem ou logo enviado pelo usuário, use estritamente o caminho ABSOLUTO (ex: "/images/arquivo.png"). NUNCA use caminhos relativos (./images/) para imagens, pois isso quebra as rotas internas!
-   - Para imagens complementares de alta qualidade, use 'https://source.unsplash.com/...' ou 'https://picsum.photos/...'.
+   - AVATARES: NUNCA use serviços externos como 'ui-avatars.com', 'pravatar.cc' ou 'robohash.org'. Para avatares de clientes/usuários, crie sempre badges circulares locais em HTML/Tailwind com as iniciais (ex: <span className="w-9 h-9 rounded-full ...">AL</span>) ou ícones do 'lucide-react'.
+   - NUNCA use 'source.unsplash.com' (descontinuado) nem scripts/fontes de CDNs externos (Google Fonts, cdnjs, unpkg) sem necessidade; prefira estilos locais Tailwind/SVG para manter o site 100% rápido e sem rastreamento externo.
    - NUNCA use domínios como back.sitexpres.com.br!
 7. O código deve ser self-contained em um único arquivo (incluindo sub-componentes se necessário).
 8. ECONOMIA DE TOKENS EM ARRAYS REPETITIVOS: Para seções gigantes como tabelas de planos de preços, galerias com muitas fotos, mega-menus, listas de dezenas de depoimentos ou parceiros, **escreva apenas 1 ou 2 itens de exemplo no código** e omita o restante usando comentários (ex: "// Restante dos planos originais omitidos para poupar espaço").
