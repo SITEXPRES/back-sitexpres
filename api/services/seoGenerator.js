@@ -220,10 +220,11 @@ export function aplicarSeoNoHtml(htmlContent, metaInfo, siteName, domain = 'site
   };
 
   const ogImages = isCloudX ? `
+    <link rel="icon" type="image/png" sizes="48x48" href="/images/1790969492713.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/images/1790969492713.png" />
     <meta property="og:image" content="${baseUrl}/images/1790969492713.png" />
     <meta property="og:image:alt" content="${siteName} - Hospedagem e Cloud" />
     <meta name="twitter:image" content="${baseUrl}/images/1790969492713.png" />
-    <link rel="preconnect" href="https://ui-avatars.com" crossorigin />
     <link rel="preload" as="image" href="/images/1790969492713.png" type="image/png" />
   ` : '';
 
@@ -245,10 +246,8 @@ export function aplicarSeoNoHtml(htmlContent, metaInfo, siteName, domain = 'site
   const seoBlock = `
     <title>${metaInfo.title}</title>
     <meta name="description" content="${metaInfo.description}" />
-    <meta name="keywords" content="${metaInfo.keywords}" />
     <link rel="canonical" href="${metaInfo.canonicalUrl}" />
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
-    <meta name="language" content="Portuguese" />
     <meta name="author" content="${siteName}" />
 
     <!-- Open Graph / Redes Sociais e WhatsApp -->
