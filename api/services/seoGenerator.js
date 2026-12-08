@@ -67,7 +67,7 @@ export function gerarMetadadosPorRota(rota, siteName, domain = 'sitexpres.com.br
   // Mapeamento semântico exclusivo para o site oficial da CloudX
   const routeDefinitions = {
     '/': {
-      title: `${siteName} | Hospedagem de Sites, VPS e Cloud de Alta Performance no Brasil`,
+      title: `Hospedagem de Sites, Revenda de Hospedagem e Deploy | ${siteName}`,
       description: `Hospedagem de sites, WordPress, VPS e Cloud com armazenamento 100% NVMe, SSL grátis, 99,99% de uptime e suporte humano 24/7 no Brasil. Migre grátis para a ${siteName}.`,
       keywords: `hospedagem de sites, hospedagem wordpress, servidor vps, cloud server, registro de domínio, hospedagem brasil, email profissional, revenda de hospedagem, ${siteName.toLowerCase()}`,
       type: 'WebSite'
@@ -571,8 +571,22 @@ export async function aplicarOtimizacoesDist({ distPath, reactCode, siteName, do
   await fs.writeFile(path.join(distPath, "sitemap.xml"), sitemapXml, "utf8");
   console.log(`[SEO_OPTIMIZER] ✅ robots.txt e sitemap.xml gerados com sucesso na raiz do dist`);
 
-  // 2. Otimiza o index.html da raiz
+  // 2. Otimiza o index.html da raiz (sincroniza <title> com o React para evitar piscar na aba)
   const metaHome = gerarMetadadosPorRota('/', siteName, domain);
+  if (reactCode && typeof reactCode === 'string') {
+    const homeCompMatch = reactCode.match(/const\s+routes\s*=\s*\{[\s\S]*?['"]\/['"]\s*:\s*([A-Za-z0-9_]+)/);
+    const homeCompName = homeCompMatch?.[1];
+    if (homeCompName) {
+      const fnIdx = reactCode.search(new RegExp(`function\\s+${homeCompName}\\b|const\\s+${homeCompName}\\s*=`));
+      if (fnIdx !== -1) {
+        const snippet = reactCode.slice(fnIdx, fnIdx + 15000);
+        const layoutTitleMatch = snippet.match(/<SiteLayout[^>]*\btitle=["']([^"']+)["']/);
+        if (layoutTitleMatch?.[1]) {
+          metaHome.title = layoutTitleMatch[1].trim();
+        }
+      }
+    }
+  }
   let homeHtml = aplicarSeoNoHtml(rawHtml, metaHome, siteName, domain);
   homeHtml = injetarPreRenderSemantico(homeHtml, reactCode, '/', domain, siteName);
   await fs.writeFile(baseHtmlPath, homeHtml, "utf8");
