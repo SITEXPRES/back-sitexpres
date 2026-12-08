@@ -241,7 +241,7 @@ export function aplicarSeoNoHtml(htmlContent, metaInfo, siteName, domain = 'site
   ` : '';
 
   const criticalStyle = isCloudX ? `
-    <!-- Estilo Crítico Inicial (Design System CloudX & Zero FOUC) -->
+    <!-- Estilo Crítico Inicial (Design System Cloudx & Zero FOUC) -->
     <style>
       html, body {
         background: #05050a;
@@ -500,9 +500,9 @@ export function injetarPreRenderSemantico(htmlContent, reactCode, rota = '/', do
     badgeText = 'Uptime 99,998% Garantido';
   } else if (rota !== '/') {
     const nomeAmigavel = rota.replace(/^\//, '').replace(/-/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-    h1Html = `${nomeAmigavel}<br /><span style="background:linear-gradient(90deg,#c084fc,#22d3ee,#a3e635);-webkit-background-clip:text;-webkit-text-fill-color:transparent;">CloudX Brasil</span>`;
-    subText = `Conheça ${nomeAmigavel} na CloudX com infraestrutura de alta performance e suporte 24/7.`;
-    badgeText = 'CloudX Soluções';
+    h1Html = `${nomeAmigavel}<br /><span style="background:linear-gradient(90deg,#c084fc,#22d3ee,#a3e635);-webkit-background-clip:text;-webkit-text-fill-color:transparent;">Cloudx Brasil</span>`;
+    subText = `Conheça ${nomeAmigavel} na Cloudx com infraestrutura de alta performance e suporte 24/7.`;
+    badgeText = 'Cloudx Soluções';
   }
 
   // Pre-render visualmente idêntico ao React + Crawler Safe
@@ -511,7 +511,7 @@ export function injetarPreRenderSemantico(htmlContent, reactCode, rota = '/', do
       <!-- Header Crítico -->
       <header style="max-width:1280px;margin:0 auto;padding:24px 20px;display:flex;align-items:center;justify-content:space-between;position:relative;z-index:10;">
         <a href="/" style="display:flex;align-items:center;gap:12px;text-decoration:none;color:#ffffff;">
-          <img src="/images/1790969492713.png" alt="CloudX" width="130" height="34" style="height:34px;width:auto;display:block;" />
+          <img src="/images/1790969492713.png" alt="Cloudx" width="130" height="34" style="height:34px;width:auto;display:block;" />
         </a>
         <nav style="display:flex;align-items:center;gap:20px;font-size:14px;font-weight:500;" aria-label="Navegação Principal">
           <a href="/hospedagem-cpanel" style="color:rgba(255,255,255,0.7);text-decoration:none;">Hospedagem</a>
@@ -552,7 +552,7 @@ export function injetarPreRenderSemantico(htmlContent, reactCode, rota = '/', do
       <!-- Conteúdo Semântico Adicional para Robôs e IAs (GEO) -->
       <div id="ssr-seo-crawlers" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;">
         <section>
-          <h2>Soluções e Serviços CloudX no Brasil</h2>
+          <h2>Soluções e Serviços Cloudx no Brasil</h2>
           <ul>
             <li><strong>Hospedagem cPanel:</strong> Planos rápidos com discos NVMe, SSL grátis e instalador de WordPress em 1 clique.</li>
             <li><strong>Servidores VPS Cloud:</strong> Acesso root total, tráfego ilimitado e conectividade PTT São Paulo.</li>
@@ -627,7 +627,7 @@ export async function resolverIdentidadeSeo(dbClient, id_projeto, reactCode = ''
   const isGenericName = !siteName || /^site\s+de\s+/i.test(siteName) || siteName.toLowerCase() === 'meu site';
   if (isGenericName) {
     if (domain.toLowerCase().includes('cloudx')) {
-      siteName = 'CloudX';
+      siteName = 'Cloudx';
     } else if (!domain.toLowerCase().endsWith('.sitexpres.com.br') && domain !== 'sitexpres.com.br') {
       // Deriva do domínio próprio (ex: duelodevendas.com.br -> Duelodevendas)
       const label = domain.replace(/^www\./i, '').split('.')[0];

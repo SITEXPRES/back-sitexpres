@@ -88,7 +88,7 @@ async function deploySiteThiago() {
   await aplicarOtimizacoesDist({
     distPath,
     reactCode,
-    siteName: "CloudX",
+    siteName: "Cloudx",
     domain: "cloudx.com.br"
   });
 
