@@ -218,23 +218,50 @@ export const downloadSite = async (req, res) => {
                   await fs.writeFile(existingHtaccessPath, safeHtaccess, "utf8");
                 }
 
-                // Remove referências residuais ao subdomínio provisório *.sitexpres.com.br nos arquivos de SEO
-                const dominioAlvo = (req.query.dominio || "").replace(/^https?:\/\//, "").replace(/\/+$/, "").trim();
-                for (const seoFile of ["index.html", "robots.txt", "sitemap.xml"]) {
-                  const seoFilePath = path.join(tmpDir, seoFile);
-                  if (fsSync.existsSync(seoFilePath)) {
-                    let content = await fs.readFile(seoFilePath, "utf8");
-                    if (dominioAlvo) {
-                      content = content.replace(/https?:\/\/[a-z0-9-]+\.sitexpres\.com\.br/gi, `https://${dominioAlvo}`);
-                      content = content.replace(/[a-z0-9-]+\.sitexpres\.com\.br/gi, dominioAlvo);
-                    } else if (seoFile === "index.html") {
-                      content = content
-                        .replace(/<link[^>]+rel=["']canonical["'][^>]*sitexpres\.com\.br[^>]*>\s*/gi, "")
-                        .replace(/<meta[^>]+property=["']og:url["'][^>]*sitexpres\.com\.br[^>]*>\s*/gi, "");
-                    }
-                    await fs.writeFile(seoFilePath, content, "utf8");
-                  }
+                // Remove/substitui referências residuais ao subdomínio provisório *.sitexpres.com.br em TODOS os arquivos de SEO (raiz + subpáginas)
+                let metaSite = {};
+                if (siteRes.rows[0].metadata) {
+                  try {
+                    metaSite = typeof siteRes.rows[0].metadata === "string"
+                      ? JSON.parse(siteRes.rows[0].metadata)
+                      : siteRes.rows[0].metadata;
+                  } catch {}
                 }
+                const siteUrlClean = (siteRes.rows[0].site_url || "").replace(/^https?:\/\//i, "").replace(/\/.*$/, "").trim();
+                const dominioAlvo = (
+                  req.query.dominio ||
+                  existeHosp.rows[0]?.dominio ||
+                  metaSite?.custom_domain ||
+                  metaSite?.seo_domain ||
+                  (siteUrlClean && !siteUrlClean.toLowerCase().endsWith(".sitexpres.com.br") ? siteUrlClean : "")
+                ).replace(/^https?:\/\//i, "").replace(/\/+$/, "").trim();
+
+                const limparSeoDir = async (dir) => {
+                  const entries = await fs.readdir(dir, { withFileTypes: true });
+                  for (const entry of entries) {
+                    if (entry.name === "assets" || entry.name === "images") continue;
+                    const fullPath = path.join(dir, entry.name);
+                    if (entry.isDirectory()) {
+                      await limparSeoDir(fullPath);
+                    } else if (entry.name.endsWith(".html") || entry.name === "robots.txt" || entry.name === "sitemap.xml") {
+                      let content = await fs.readFile(fullPath, "utf8");
+                      if (!/sitexpres\.com\.br/i.test(content)) continue;
+                      if (dominioAlvo) {
+                        content = content.replace(/https?:\/\/[a-z0-9-]+\.sitexpres\.com\.br/gi, `https://${dominioAlvo}`);
+                        content = content.replace(/[a-z0-9-]+\.sitexpres\.com\.br/gi, dominioAlvo);
+                      } else if (entry.name.endsWith(".html")) {
+                        content = content
+                          .replace(/<link[^>]+rel=["']canonical["'][^>]*sitexpres\.com\.br[^>]*>\s*/gi, "")
+                          .replace(/<meta[^>]+property=["']og:url["'][^>]*sitexpres\.com\.br[^>]*>\s*/gi, "")
+                          .replace(/https?:\/\/[a-z0-9-]+\.sitexpres\.com\.br(\/images\/[^"'\s<]+)/gi, "$1")
+                          .replace(/"url"\s*:\s*"https?:\/\/[a-z0-9-]+\.sitexpres\.com\.br\/?"\s*,?\s*/gi, "")
+                          .replace(/"logo"\s*:\s*"https?:\/\/[a-z0-9-]+\.sitexpres\.com\.br(\/[^"]+)"/gi, '"logo": "$1"');
+                      }
+                      await fs.writeFile(fullPath, content, "utf8");
+                    }
+                  }
+                };
+                await limparSeoDir(tmpDir);
 
                 // Torna o index.html 100% autossuficiente (inline CSS + JS em Base64/Blob + imagens leves em Data URI)
                 // Funciona em qualquer hospedagem, subpasta, localhost e até abrindo direto (file://), sem erros de MIME/CORS!
