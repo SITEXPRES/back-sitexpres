@@ -15,7 +15,7 @@ import { exec } from "child_process";
 import util from "util";
 const execPromise = util.promisify(exec);
 import { isFinancialError, gerarHtmlErroCliente, CODIGO_ERRO_FINANCEIRO, MENSAGEM_CLIENTE_FINANCEIRO } from "../utils/errorHandler.js";
-import { aplicarOtimizacoesDist } from "../services/seoGenerator.js";
+import { aplicarOtimizacoesDist, resolverIdentidadeSeo } from "../services/seoGenerator.js";
 
 /**
  * Executa npm install contornando o bug de 'edgesOut' do Arborist
@@ -817,20 +817,14 @@ Pedido do usuário: ${promptProcessado}`;
     // 1. Copiar template para a pasta temporária
     await fs.cp(templatePath, tmpDirPath, { recursive: true });
 
-    // 1.5. Atualizar o title do index.html com o nome do site
+    // 1.5. Atualizar o title do index.html com o nome real do site (priorizando domínio próprio)
     try {
-      const siteInfo = await pool.query(`SELECT site_url FROM public.sites WHERE id_projeto = $1`, [id_projeto]);
-      if (siteInfo.rows.length > 0 && siteInfo.rows[0].site_url) {
-        let siteNome = siteInfo.rows[0].site_url.replace(/^https?:\/\//, '').replace('.sitexpres.com.br', '');
-        siteNome = siteNome.charAt(0).toUpperCase() + siteNome.slice(1); // Deixa primeira letra maiúscula
-        
-        const indexHtmlPath = path.join(tmpDirPath, "index.html");
-        if (fsSync.existsSync(indexHtmlPath)) {
-          let indexHtmlContent = await fs.readFile(indexHtmlPath, 'utf8');
-          // Substitui o title padrão (Vite + React) pelo nome do site
-          indexHtmlContent = indexHtmlContent.replace(/<title>.*?<\/title>/i, `<title>${siteNome}</title>`);
-          await fs.writeFile(indexHtmlPath, indexHtmlContent, 'utf8');
-        }
+      const { siteName: siteNome } = await resolverIdentidadeSeo(pool, id_projeto, reactCode);
+      const indexHtmlPath = path.join(tmpDirPath, "index.html");
+      if (fsSync.existsSync(indexHtmlPath) && siteNome) {
+        let indexHtmlContent = await fs.readFile(indexHtmlPath, 'utf8');
+        indexHtmlContent = indexHtmlContent.replace(/<title>.*?<\/title>/i, `<title>${siteNome}</title>`);
+        await fs.writeFile(indexHtmlPath, indexHtmlContent, 'utf8');
       }
     } catch (errTitle) {
       console.error("Erro ao injetar title no index.html:", errTitle);
@@ -907,14 +901,7 @@ Pedido do usuário: ${promptProcessado}`;
 
           // 🚀 Aplica Otimizações de SEO Técnico e GEO (robots.txt, sitemap.xml, tags e SSG)
           try {
-            const siteInfo = await pool.query(`SELECT site_url, site_name FROM public.sites WHERE id_projeto = $1`, [id_projeto]);
-            let sNome = "Meu Site";
-            let sDomain = "sitexpres.com.br";
-            if (siteInfo.rows.length > 0 && siteInfo.rows[0].site_url) {
-              sDomain = siteInfo.rows[0].site_url.replace(/^https?:\/\//, '');
-              sNome = siteInfo.rows[0].site_name || sDomain.replace('.sitexpres.com.br', '');
-              sNome = sNome.charAt(0).toUpperCase() + sNome.slice(1);
-            }
+            const { siteName: sNome, domain: sDomain } = await resolverIdentidadeSeo(pool, id_projeto, fixedCode);
             await aplicarOtimizacoesDist({ distPath, reactCode: fixedCode, siteName: sNome, domain: sDomain });
           } catch (seoErr) {
             console.warn(`[GERAR_SITE_VITE] ⚠️ Aviso ao aplicar otimizações de SEO:`, seoErr.message);
@@ -942,14 +929,7 @@ Pedido do usuário: ${promptProcessado}`;
 
     // 🚀 Aplica Otimizações de SEO Técnico e GEO (robots.txt, sitemap.xml, tags e SSG)
     try {
-      const siteInfo = await pool.query(`SELECT site_url, site_name FROM public.sites WHERE id_projeto = $1`, [id_projeto]);
-      let sNome = "Meu Site";
-      let sDomain = "sitexpres.com.br";
-      if (siteInfo.rows.length > 0 && siteInfo.rows[0].site_url) {
-        sDomain = siteInfo.rows[0].site_url.replace(/^https?:\/\//, '');
-        sNome = siteInfo.rows[0].site_name || sDomain.replace('.sitexpres.com.br', '');
-        sNome = sNome.charAt(0).toUpperCase() + sNome.slice(1);
-      }
+      const { siteName: sNome, domain: sDomain } = await resolverIdentidadeSeo(pool, id_projeto, reactCode);
       await aplicarOtimizacoesDist({ distPath, reactCode, siteName: sNome, domain: sDomain });
     } catch (seoErr) {
       console.warn(`[GERAR_SITE_VITE] ⚠️ Aviso ao aplicar otimizações de SEO:`, seoErr.message);

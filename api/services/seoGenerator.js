@@ -192,9 +192,13 @@ export function aplicarSeoNoHtml(htmlContent, metaInfo, siteName, domain = 'site
   html = html.replace(/<title>.*?<\/title>/gi, '');
   html = html.replace(/<meta\s+name=["']description["'][^>]*>/gi, '');
   html = html.replace(/<meta\s+name=["']keywords["'][^>]*>/gi, '');
+  html = html.replace(/<meta\s+name=["']robots["'][^>]*>/gi, '');
+  html = html.replace(/<meta\s+name=["']language["'][^>]*>/gi, '');
+  html = html.replace(/<meta\s+name=["']author["'][^>]*>/gi, '');
   html = html.replace(/<link\s+rel=["']canonical["'][^>]*>/gi, '');
   html = html.replace(/<meta\s+property=["']og:[^"']*["'][^>]*>/gi, '');
   html = html.replace(/<meta\s+name=["']twitter:[^"']*["'][^>]*>/gi, '');
+  html = html.replace(/<script\s+type=["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>/gi, '');
 
   const baseDomain = (domain || 'sitexpres.com.br').replace(/^https?:\/\//, '').replace(/\/$/, '');
   const baseUrl = `https://${baseDomain}`;
@@ -459,6 +463,84 @@ export function injetarPreRenderSemantico(htmlContent, reactCode, rota = '/', do
   `.trim();
 
   return htmlContent.replace('<div id="root"></div>', `<div id="root">${preRenderContent}</div>`);
+}
+
+/**
+ * Resolve o domínio canônico e o nome limpo do site para SEO, evitando que
+ * subdomínios antigos (.sitexpres.com.br) ou prefixos "Site de ..." vazem no HTML.
+ */
+export async function resolverIdentidadeSeo(dbClient, id_projeto, reactCode = '', fallbackDomain = '') {
+  let siteName = '';
+  let domain = (fallbackDomain || '').replace(/^https?:\/\//i, '').replace(/\/.*$/, '').trim();
+
+  try {
+    // 1. Verifica se há domínio próprio cadastrado em hospedagens
+    if (!domain && dbClient && id_projeto) {
+      const hospRes = await dbClient.query(
+        `SELECT dominio FROM public.hospedagens WHERE id_projeto = $1 AND dominio IS NOT NULL AND dominio <> '' ORDER BY id DESC LIMIT 1`,
+        [id_projeto]
+      );
+      if (hospRes.rows.length > 0 && hospRes.rows[0].dominio) {
+        domain = hospRes.rows[0].dominio.replace(/^https?:\/\//i, '').replace(/\/.*$/, '').trim();
+      }
+    }
+
+    // 2. Consulta dados na tabela sites (site_name, site_url e metadata)
+    if (dbClient && id_projeto) {
+      const siteRes = await dbClient.query(
+        `SELECT site_url, site_name, metadata FROM public.sites WHERE id_projeto = $1 LIMIT 1`,
+        [id_projeto]
+      );
+      if (siteRes.rows.length > 0) {
+        const row = siteRes.rows[0];
+        let meta = {};
+        if (row.metadata) {
+          try {
+            meta = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : row.metadata;
+          } catch {}
+        }
+
+        // Prioriza custom_domain / seo_domain salvo no metadata (ex: domínios via proxy/DirectAdmin)
+        if (!domain && (meta.custom_domain || meta.seo_domain)) {
+          domain = String(meta.custom_domain || meta.seo_domain).replace(/^https?:\/\//i, '').replace(/\/.*$/, '').trim();
+        }
+        if (!domain && row.site_url) {
+          domain = row.site_url.replace(/^https?:\/\//i, '').replace(/\/.*$/, '').trim();
+        }
+
+        if (row.site_name) {
+          siteName = String(row.site_name).trim();
+        }
+      }
+    }
+  } catch (err) {
+    console.warn(`[SEO_OPTIMIZER] ⚠️ Aviso ao resolver identidade SEO no banco:`, err.message);
+  }
+
+  if (!domain) {
+    domain = 'sitexpres.com.br';
+  }
+
+  // Limpa prefixo automático "Site de ..." quando não for um nome personalizado real
+  const isGenericName = !siteName || /^site\s+de\s+/i.test(siteName) || siteName.toLowerCase() === 'meu site';
+  if (isGenericName) {
+    if (domain.toLowerCase().includes('cloudx')) {
+      siteName = 'CloudX';
+    } else if (!domain.toLowerCase().endsWith('.sitexpres.com.br') && domain !== 'sitexpres.com.br') {
+      // Deriva do domínio próprio (ex: duelodevendas.com.br -> Duelodevendas)
+      const label = domain.replace(/^www\./i, '').split('.')[0];
+      siteName = label ? label.charAt(0).toUpperCase() + label.slice(1) : 'Meu Site';
+    } else if (siteName && /^site\s+de\s+/i.test(siteName)) {
+      // Remove o prefixo "Site de " mantendo apenas o nome limpo
+      const semPrefixo = siteName.replace(/^site\s+de\s+/i, '').trim();
+      siteName = semPrefixo ? semPrefixo.charAt(0).toUpperCase() + semPrefixo.slice(1) : 'Meu Site';
+    } else {
+      const label = domain.replace('.sitexpres.com.br', '').split('.')[0];
+      siteName = label ? label.charAt(0).toUpperCase() + label.slice(1) : 'Meu Site';
+    }
+  }
+
+  return { siteName, domain };
 }
 
 /**

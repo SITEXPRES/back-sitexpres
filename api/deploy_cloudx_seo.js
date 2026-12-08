@@ -19,16 +19,25 @@ async function deploySiteThiago() {
   console.log("🚀 INICIANDO BUILD E DEPLOY SEO DO SITE DO THIAGO");
   console.log("=================================================");
 
-  // 1. Obter o código React oficial da Cloudx do banco (ID 367)
-  const gsRes = await pool.query("SELECT id, html_content FROM public.generated_sites WHERE id = 367");
+  // 1. Obter a versão MAIS RECENTE do código React oficial da CloudX no banco
+  const idProjetoCloudX = "22c4dd19-4cef-496b-a4f3-69acf1ee2d75";
+  const gsRes = await pool.query(
+    "SELECT id, js_content, html_content FROM public.generated_sites WHERE id_projeto = $1 ORDER BY id DESC LIMIT 1",
+    [idProjetoCloudX]
+  );
   if (gsRes.rows.length === 0) {
-    throw new Error("Registro ID 367 não encontrado no banco!");
+    throw new Error(`Nenhum registro encontrado para o projeto ${idProjetoCloudX}!`);
   }
 
-  const rawHtml = gsRes.rows[0].html_content;
-  const match = rawHtml.match(/<!-- SITEXPRES_REACT_START -->([\s\S]*?)<!-- SITEXPRES_REACT_END -->/);
-  let reactCode = match ? match[1].trim() : rawHtml.trim();
-  console.log(`✅ Código React recuperado com sucesso (${reactCode.length} chars)`);
+  let reactCode = "";
+  if (gsRes.rows[0].js_content && gsRes.rows[0].js_content.trim().length > 100) {
+    reactCode = gsRes.rows[0].js_content.trim();
+  } else {
+    const rawHtml = gsRes.rows[0].html_content || "";
+    const match = rawHtml.match(/<!-- SITEXPRES_REACT_START -->([\s\S]*?)<!-- SITEXPRES_REACT_END -->/);
+    reactCode = match ? match[1].trim() : rawHtml.trim();
+  }
+  console.log(`✅ Código React recuperado com sucesso (ID ${gsRes.rows[0].id}, ${reactCode.length} chars)`);
 
   // Corrige caminhos relativos de imagens para absolutos
   reactCode = reactCode.replace(/(["'])\.\/images\//g, '$1/images/');

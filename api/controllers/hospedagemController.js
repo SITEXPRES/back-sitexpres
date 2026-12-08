@@ -15,6 +15,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 import { deletarSubdominioDirectAdmin, enviarDiretorioSubdominio } from './integracao_directadmin.js';
 import { desatrelarHtmlSitexpress, coletarArquivosProjeto } from '../utils/siteAssetHelper.js';
+import { aplicarOtimizacoesDist, resolverIdentidadeSeo } from '../services/seoGenerator.js';
 
 // Configurações do DirectAdmin
 const DIRECTADMIN_CONFIG = {
@@ -126,7 +127,7 @@ const gerarUsernameUnico = async (nomeBase) => {
 /**
  * Compila o código React/Vite para a pasta dist para ser enviado à hospedagem
  */
-async function compilarViteParaHospedagem(reactCode, id_projeto) {
+async function compilarViteParaHospedagem(reactCode, id_projeto, dominio = '', dbClient = pool) {
     const templatePath = path.resolve(__dirname, '../templates/vite-base');
     const tmpBase = path.resolve(__dirname, '../tmp');
     if (!fs.existsSync(tmpBase)) {
@@ -135,6 +136,20 @@ async function compilarViteParaHospedagem(reactCode, id_projeto) {
 
     const tmpDirPath = path.join(tmpBase, `hospedagem_${id_projeto}_${Date.now()}`);
     await fs.promises.cp(templatePath, tmpDirPath, { recursive: true });
+
+    const { siteName: sNome, domain: sDomain } = await resolverIdentidadeSeo(dbClient, id_projeto, reactCode, dominio);
+
+    // Atualiza o <title> inicial do template antes do build
+    try {
+        const indexHtmlPath = path.join(tmpDirPath, 'index.html');
+        if (fs.existsSync(indexHtmlPath) && sNome) {
+            let indexHtmlContent = await fs.promises.readFile(indexHtmlPath, 'utf8');
+            indexHtmlContent = indexHtmlContent.replace(/<title>.*?<\/title>/i, `<title>${sNome}</title>`);
+            await fs.promises.writeFile(indexHtmlPath, indexHtmlContent, 'utf8');
+        }
+    } catch (errTitle) {
+        console.warn('[HOSPEDAGEM] ⚠️ Aviso ao atualizar title no index.html:', errTitle.message);
+    }
 
     const appPath = path.join(tmpDirPath, 'src', 'App.jsx');
     const sanitizedCode = reactCode.replace(/(["'])\.\/images\//g, '$1/images/');
@@ -147,6 +162,14 @@ async function compilarViteParaHospedagem(reactCode, id_projeto) {
     }
 
     const distPath = path.join(tmpDirPath, 'dist');
+
+    // Aplica SEO Técnico, canonical, OG, sitemap.xml e robots.txt já com o domínio próprio
+    try {
+        await aplicarOtimizacoesDist({ distPath, reactCode: sanitizedCode, siteName: sNome, domain: sDomain });
+    } catch (seoErr) {
+        console.warn('[HOSPEDAGEM] ⚠️ Aviso ao aplicar otimizações de SEO na hospedagem:', seoErr.message);
+    }
+
     return { distPath, tmpDirPath };
 }
 
@@ -241,7 +264,7 @@ async function publicarProjetoHospedagem(username, senha, dominio, id_projeto, c
         let buildInfo = null;
         try {
             console.log(`[HOSPEDAGEM] ⚙️ Compilando projeto Vite para ${dominio}...`);
-            buildInfo = await compilarViteParaHospedagem(jsContent, id_projeto);
+            buildInfo = await compilarViteParaHospedagem(jsContent, id_projeto, dominio, client);
 
             const arquivosExtras = await coletarArquivosProjeto(id_projeto, jsContent, null, client);
             if (arquivosExtras.length > 0) {
@@ -281,9 +304,15 @@ async function publicarProjetoHospedagem(username, senha, dominio, id_projeto, c
     await configurarSslDirectAdmin(username, senha, dominio, email);
 
     // Atualiza site_url na tabela sites para apontar para o domínio próprio
+    // e limpa site_name se ainda estiver com o prefixo automático "Site de <subdominio>"
+    const dominioLimpoNome = dominio.replace(/^https?:\/\//i, '').replace(/^www\./i, '').split('.')[0];
+    const novoNomeSugerido = dominioLimpoNome ? dominioLimpoNome.charAt(0).toUpperCase() + dominioLimpoNome.slice(1) : dominio;
     await client.query(
-        `UPDATE sites SET site_url = $1 WHERE id_projeto = $2`,
-        [`https://${dominio}`, id_projeto]
+        `UPDATE sites
+         SET site_url = $1,
+             site_name = CASE WHEN site_name IS NULL OR site_name ILIKE 'Site de %' THEN $2 ELSE site_name END
+         WHERE id_projeto = $3`,
+        [`https://${dominio}`, novoNomeSugerido, id_projeto]
     );
 
     // Atualiza também o html_content no generated_sites para o novo domínio próprio
