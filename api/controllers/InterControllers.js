@@ -581,6 +581,8 @@ export const consultarPix = async (req, res) => {
                     due_date.setMonth(due_date.getMonth() + 1);
 
                     const txidNext = `PENDING-REG-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+                    const creditosProximoCiclo = parseInt(transacao.credits, 10) || 100;
+                    const valorProximoCiclo = valorAtual >= 29.90 ? Number(valorAtual.toFixed(2)) : 29.90;
 
                     await pool.query(
                         `INSERT INTO public.transactions (
@@ -589,10 +591,10 @@ export const consultarPix = async (req, res) => {
                         [
                             transacao.user_id,                               // $1
                             'Mensalidade Sitexpres - Próximo Ciclo',        // $2
-                            100,                                             // $3
-                            29.90,                                           // $4
+                            creditosProximoCiclo,                            // $3
+                            valorProximoCiclo,                               // $4
                             txidNext,                                        // $5
-                            29.90,                                           // $6
+                            valorProximoCiclo,                               // $6
                             due_date                                         // $7
                         ]
                     );
