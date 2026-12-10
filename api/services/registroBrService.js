@@ -235,9 +235,9 @@ export async function registrarDominioBr(dados) {
   const cidade = String(dados.cidade || dados.customer_city || '').trim();
   const estado = String(dados.estado || dados.uf || dados.customer_state || 'SP').trim().toUpperCase().substring(0, 2);
 
-  // Nameservers padrão
-  const ns1 = dados.ns1 || process.env.REGISTROBR_NS1 || 'ns1.sitexpress.com.br';
-  const ns2 = dados.ns2 || process.env.REGISTROBR_NS2 || 'ns2.sitexpress.com.br';
+  // Nameservers padrão (DirectAdmin srv3br.com.br -> 143.208.8.36)
+  const ns1 = dados.ns1 || process.env.REGISTROBR_NS1 || 'ns1.srv3br.com.br';
+  const ns2 = dados.ns2 || process.env.REGISTROBR_NS2 || 'ns2.srv3br.com.br';
 
   const dryRun = Boolean(
     dados.dry_run ?? (process.env.REGISTROBR_DRY_RUN === 'true' || process.env.REGISTROBR_DRY_RUN === '1')
