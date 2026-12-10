@@ -106,21 +106,20 @@ export async function enviarHTMLSubdominio(host, usuario, senha, subdominio, htm
 
 <IfModule mod_expires.c>
   ExpiresActive On
-  ExpiresDefault "access plus 1 month"
+  ExpiresDefault "access plus 0 seconds"
   ExpiresByType text/html "access plus 0 seconds"
-  ExpiresByType text/css "access plus 1 year"
-  ExpiresByType application/javascript "access plus 1 year"
-  ExpiresByType image/webp "access plus 1 year"
-  ExpiresByType image/png "access plus 1 year"
-  ExpiresByType image/svg+xml "access plus 1 year"
+  ExpiresByType text/css "access plus 0 seconds"
+  ExpiresByType application/javascript "access plus 0 seconds"
+  ExpiresByType image/webp "access plus 1 hour"
+  ExpiresByType image/png "access plus 1 hour"
+  ExpiresByType image/svg+xml "access plus 1 hour"
 </IfModule>
 
 <IfModule mod_headers.c>
-  <FilesMatch "\\.(js|css)$">
-    Header set Cache-Control "public, max-age=31536000, immutable"
-  </FilesMatch>
-  <FilesMatch "\\.(html|xml|txt)$">
-    Header set Cache-Control "public, max-age=0, must-revalidate"
+  <FilesMatch "\\.(html|htm|js|css|xml|txt)$">
+    Header set Cache-Control "no-cache, no-store, must-revalidate"
+    Header set Pragma "no-cache"
+    Header set Expires "0"
   </FilesMatch>
 </IfModule>`;
     const htaccessStream = Readable.from([htaccessContent]);
@@ -250,21 +249,23 @@ export async function enviarDiretorioSubdominio(host, usuario, senha, subdominio
 
 <IfModule mod_expires.c>
   ExpiresActive On
-  ExpiresDefault "access plus 1 month"
+  ExpiresDefault "access plus 0 seconds"
   ExpiresByType text/html "access plus 0 seconds"
   ExpiresByType text/css "access plus 1 year"
   ExpiresByType application/javascript "access plus 1 year"
-  ExpiresByType image/webp "access plus 1 year"
-  ExpiresByType image/png "access plus 1 year"
-  ExpiresByType image/svg+xml "access plus 1 year"
+  ExpiresByType image/webp "access plus 1 hour"
+  ExpiresByType image/png "access plus 1 hour"
+  ExpiresByType image/svg+xml "access plus 1 hour"
 </IfModule>
 
 <IfModule mod_headers.c>
   <FilesMatch "\\.(js|css)$">
     Header set Cache-Control "public, max-age=31536000, immutable"
   </FilesMatch>
-  <FilesMatch "\\.(html|xml|txt)$">
-    Header set Cache-Control "public, max-age=0, must-revalidate"
+  <FilesMatch "\\.(html|htm|xml|txt)$">
+    Header set Cache-Control "no-cache, no-store, must-revalidate"
+    Header set Pragma "no-cache"
+    Header set Expires "0"
   </FilesMatch>
 </IfModule>`;
     const htaccessStream = Readable.from([htaccessContent]);

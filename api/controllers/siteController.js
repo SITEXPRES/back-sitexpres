@@ -1,4 +1,4 @@
-﻿import * as cheerio from 'cheerio';
+import * as cheerio from 'cheerio';
 import pool from "../config/db.js";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import Anthropic from "@anthropic-ai/sdk";
@@ -868,6 +868,11 @@ ${html}
       const isPromax = ${!!promaxMetadataToSave};
       let isLoaded = false;
 
+      function getFreshUrl() {
+        const sep = targetUrl.includes('?') ? '&' : '?';
+        return targetUrl + sep + '_r=' + Date.now();
+      }
+
       function revealSite() {
         if (isLoaded) return;
         isLoaded = true;
@@ -876,7 +881,7 @@ ${html}
       }
 
       // Já inicia o carregamento no frame imediatamente
-      frame.src = targetUrl;
+      frame.src = getFreshUrl();
       frame.addEventListener('load', () => setTimeout(revealSite, 300));
 
       let attempts = 0;
@@ -894,7 +899,7 @@ ${html}
           if (data && data.ready) {
             if (titleEl) titleEl.innerText = "Site pronto! Renderizando...";
             if (subEl) subEl.innerText = "Sincronização concluída com sucesso.";
-            frame.src = targetUrl;
+            frame.src = getFreshUrl();
             setTimeout(revealSite, 400);
             return;
           }
@@ -905,7 +910,7 @@ ${html}
             if (direct.ok) {
               const text = (await direct.text()).toLowerCase();
               if (!text.includes('functioning normally') && (text.includes('<html') || text.includes('<!doctype') || text.includes('root') || text.includes('<body') || isPromax)) {
-                frame.src = targetUrl;
+                frame.src = getFreshUrl();
                 setTimeout(revealSite, 400);
                 return;
               }
@@ -916,7 +921,7 @@ ${html}
         if (attempts < maxAttempts) {
           setTimeout(verificarEExibir, 1000);
         } else {
-          frame.src = targetUrl;
+          frame.src = getFreshUrl();
           setTimeout(revealSite, 500);
         }
       }
