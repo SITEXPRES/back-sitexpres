@@ -765,6 +765,77 @@ async function criarCobrancaPix(bearerToken, locationId, txid, dados) {
     });
 }
 
+/**
+ * Valida se o valor e a quantidade de créditos correspondem a um plano configurado
+ * em admin_settings (Starter / Pro) ou à compra avulsa (spot_price).
+ */
+async function validarValorPlanoOuAvulso(valorNumerico, creditos) {
+    let starterCredits = 100;
+    let starterPrice = 29.90;
+    let proCredits = 1000;
+    let proPrice = 79.90;
+    let spotPrice = 1.00;
+
+    try {
+        const result = await pool.query(
+            `SELECT setting_key, setting_value
+             FROM public.admin_settings
+             WHERE setting_key IN (
+                 'plan_starter_credits',
+                 'plan_starter_price',
+                 'plan_pro_credits',
+                 'plan_pro_price',
+                 'spot_price'
+             )`
+        );
+        const settings = {};
+        for (const row of result.rows) {
+            let val = row.setting_value;
+            if (typeof val === 'string') {
+                try { val = JSON.parse(val); } catch (_) {}
+            }
+            settings[row.setting_key] = val;
+        }
+        starterCredits = parseInt(settings.plan_starter_credits) || 100;
+        starterPrice = parseFloat(settings.plan_starter_price) || 29.90;
+        proCredits = parseInt(settings.plan_pro_credits) || 1000;
+        proPrice = parseFloat(settings.plan_pro_price) || 79.90;
+        spotPrice = parseFloat(settings.spot_price) || 1.00;
+    } catch (err) {
+        console.warn("Aviso ao carregar admin_settings para validação PIX:", err.message);
+    }
+
+    if (Math.abs(valorNumerico - starterPrice) < 0.01) {
+        if (creditos === starterCredits) return { valido: true };
+        return {
+            valido: false,
+            erro: `O Plano Starter de R$${starterPrice.toFixed(2)} corresponde a ${starterCredits} créditos.`
+        };
+    }
+
+    if (Math.abs(valorNumerico - proPrice) < 0.01) {
+        if (creditos === proCredits) return { valido: true };
+        return {
+            valido: false,
+            erro: `O Plano Pro de R$${proPrice.toFixed(2)} corresponde a ${proCredits} créditos.`
+        };
+    }
+
+    if (creditos < 10) {
+        return { valido: false, erro: "A compra mínima avulsa é de 10 créditos." };
+    }
+
+    const valorEsperado = creditos * spotPrice;
+    if (Math.abs(valorNumerico - valorEsperado) < 0.01) {
+        return { valido: true };
+    }
+
+    return {
+        valido: false,
+        erro: `Valor incorreto. O valor deve corresponder a um plano ativo ou a qtd_creditos * ${spotPrice.toFixed(2)}.`
+    };
+}
+
 /* -----------------------------------------
     4) CONTROLLER — ROTA /pagamento/criar
 --------------------------------------------*/
@@ -785,36 +856,10 @@ export const criarCobranca = async (req, res) => {
 
         const valorNumerico = parseFloat(valor);
         const creditos = parseInt(qtd_creditos);
-        const precoPorCredito = 1.00;
-        const valorPlanoEspecial = 29.90;
-        const precoCreditoPlano = 0.60; // Apenas informativo, a validação é pelo valor total do plano
+        const validacao = await validarValorPlanoOuAvulso(valorNumerico, creditos);
 
-        // Validação do valor
-        let valorValido = false;
-
-        // 1. Verifica se é o plano especial de 29.90
-        if (Math.abs(valorNumerico - valorPlanoEspecial) < 0.01) {
-            if (creditos === 100) {
-                valorValido = true;
-            } else {
-                return res.status(400).json({ erro: "Tentativa de fraude detectada: o plano de R$29,90 só permite a compra exata de 100 créditos." });
-            }
-        }
-        // 2. Verifica se o valor corresponde à quantidade de créditos * 1.00
-        else {
-            if (creditos < 10) {
-                return res.status(400).json({ erro: "A compra mínima avulsa é de 10 créditos." });
-            }
-            const valorEsperado = creditos * precoPorCredito;
-            if (Math.abs(valorNumerico - valorEsperado) < 0.01) {
-                valorValido = true;
-            }
-        }
-
-        if (!valorValido) {
-            return res.status(400).json({
-                erro: "Valor incorreto. O valor deve ser 29.90 (Plano) ou corresponder a qtd_creditos * 1.00."
-            });
+        if (!validacao.valido) {
+            return res.status(400).json({ erro: validacao.erro });
         }
 
         // 1) TOKEN
@@ -931,35 +976,10 @@ export const criarCobrancaUnica = async (req, res) => {
 
     const valorNumerico = parseFloat(valor);
     const creditos = parseInt(qtd_creditos);
-    const precoPorCredito = 1.00;
-    const valorPlanoEspecial = 29.90;
+    const validacao = await validarValorPlanoOuAvulso(valorNumerico, creditos);
 
-    // Validação do valor
-    let valorValido = false;
-
-    // 1. Verifica se é o plano especial de 29.90
-    if (Math.abs(valorNumerico - valorPlanoEspecial) < 0.01) {
-        if (creditos === 100) {
-            valorValido = true;
-        } else {
-            return res.status(400).json({ erro: "Tentativa de fraude detectada: o plano de R$29,90 só permite a compra exata de 100 créditos." });
-        }
-    }
-    // 2. Verifica se o valor corresponde à quantidade de créditos * 1.00
-    else {
-        if (creditos < 10) {
-            return res.status(400).json({ erro: "A compra mínima avulsa é de 10 créditos." });
-        }
-        const valorEsperado = creditos * precoPorCredito;
-        if (Math.abs(valorNumerico - valorEsperado) < 0.01) {
-            valorValido = true;
-        }
-    }
-
-    if (!valorValido) {
-        return res.status(400).json({
-            erro: "Valor incorreto. O valor deve ser 29.90 (Plano) ou corresponder a qtd_creditos * 1.00."
-        });
+    if (!validacao.valido) {
+        return res.status(400).json({ erro: validacao.erro });
     }
 
     // Garantir valor no formato decimal correto (duas casas decimais)
