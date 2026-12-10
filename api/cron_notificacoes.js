@@ -155,7 +155,7 @@ async function notificarClientes() {
     console.log(`--- [${new Date().toLocaleString()}] Iniciando Régua Automática de Cobrança e Bloqueio ---`);
     
     try {
-        const frontendUrl = process.env.FRONTEND_URL || 'https://sitexpres.com.br';
+        const frontendUrl = process.env.FRONTEND_URL || 'https://app.sitexpres.com.br';
         const isTest = process.argv.includes('test');
 
         if (isTest) console.log("🧪 MODO DE TESTE ATIVADO: Ignorando filtros de data.");
