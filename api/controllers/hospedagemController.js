@@ -256,7 +256,15 @@ async function publicarProjetoHospedagem(username, senha, dominio, id_projeto, c
     }
 
     const jsContent = existing.rows[0].js_content;
-    const isVite = jsContent && jsContent.length > 100 && !jsContent.trim().toLowerCase().startsWith('<!doctype') && !jsContent.trim().toLowerCase().startsWith('<html');
+    const trimmedJs = (jsContent || '').trim();
+    const isPromaxJson = trimmedJs.startsWith('[') || trimmedJs.startsWith('{');
+    const isVite = Boolean(
+        jsContent &&
+        jsContent.length > 100 &&
+        !isPromaxJson &&
+        !trimmedJs.toLowerCase().startsWith('<!doctype') &&
+        !trimmedJs.toLowerCase().startsWith('<html')
+    );
 
     let uploadSuccess = false;
 

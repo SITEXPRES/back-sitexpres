@@ -114,11 +114,67 @@ function parsePromaxJson(rawContent) {
   }
 }
 
+function applyPatchesAndMergeFiles(appData, existingFiles = []) {
+  const fileMap = new Map();
+  if (Array.isArray(existingFiles)) {
+    for (const f of existingFiles) {
+      if (f?.path && typeof f.content === "string") {
+        fileMap.set(f.path, { ...f });
+      }
+    }
+  }
+
+  if (Array.isArray(appData.files)) {
+    for (const f of appData.files) {
+      if (f?.path && typeof f.content === "string") {
+        fileMap.set(f.path, { ...f });
+      }
+    }
+  }
+
+  let appliedPatches = 0;
+  if (Array.isArray(appData.patches)) {
+    for (const p of appData.patches) {
+      if (!p?.path || typeof p.search !== "string" || typeof p.replace !== "string") continue;
+      const target = fileMap.get(p.path);
+      if (!target) {
+        console.warn(`[PROMAX_AI] ⚠️ Patch ignorado: arquivo ${p.path} não encontrado.`);
+        continue;
+      }
+      if (target.content.includes(p.search)) {
+        target.content = target.content.replace(p.search, p.replace);
+        appliedPatches++;
+      } else {
+        const normContent = target.content.replace(/\r\n/g, "\n");
+        const normSearch = p.search.replace(/\r\n/g, "\n");
+        if (normContent.includes(normSearch)) {
+          target.content = normContent.replace(normSearch, p.replace);
+          appliedPatches++;
+        } else {
+          console.warn(`[PROMAX_AI] ⚠️ Patch não aplicado em ${p.path}: trecho SEARCH não encontrado.`);
+        }
+      }
+    }
+  }
+
+  if (appliedPatches > 0) {
+    console.log(`[PROMAX_AI] 🩹 ${appliedPatches} patch(es) incremental(is) aplicado(s) com sucesso!`);
+  }
+
+  return Array.from(fileMap.values());
+}
+
 async function streamClaudeResponse({ model, maxTokens, messages, useThinking }) {
   const params = {
     model,
     max_tokens: maxTokens,
-    system: PROMAX_SYSTEM_PROMPT,
+    system: [
+      {
+        type: "text",
+        text: PROMAX_SYSTEM_PROMPT,
+        cache_control: { type: "ephemeral" },
+      },
+    ],
     messages,
   };
   if (useThinking) {
@@ -134,19 +190,23 @@ async function streamClaudeResponse({ model, maxTokens, messages, useThinking })
   }
 
   let inputTokens = 0;
+  let cacheCreationTokens = 0;
+  let cacheReadTokens = 0;
   let outputTokens = 0;
   let stopReason = null;
   try {
     const finalMessage = await stream.finalMessage();
     stopReason = finalMessage?.stop_reason || null;
     const u = finalMessage?.usage || {};
-    inputTokens = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
+    inputTokens = u.input_tokens || 0;
+    cacheCreationTokens = u.cache_creation_input_tokens || 0;
+    cacheReadTokens = u.cache_read_input_tokens || 0;
     outputTokens = u.output_tokens || 0;
   } catch (uErr) {
     console.warn("[PROMAX_AI] ⚠️ Aviso ao ler usage do stream:", uErr.message);
   }
 
-  return { text, inputTokens, outputTokens, stopReason };
+  return { text, inputTokens, cacheCreationTokens, cacheReadTokens, outputTokens, stopReason };
 }
 
 /**
@@ -173,6 +233,8 @@ export async function gerarAplicacaoPromax(userPrompt, existingContext = null) {
 
   let rawContent = firstPass.text;
   let totalInput = firstPass.inputTokens;
+  let totalCacheWrite = firstPass.cacheCreationTokens;
+  let totalCacheRead = firstPass.cacheReadTokens;
   let totalOutput = firstPass.outputTokens;
 
   // Se atingiu o limite de tokens, continua exatamente do ponto de parada via assistant prefill
@@ -189,19 +251,28 @@ export async function gerarAplicacaoPromax(userPrompt, existingContext = null) {
     });
     rawContent = rawContent.trimEnd() + continuation.text;
     totalInput += continuation.inputTokens;
+    totalCacheWrite += continuation.cacheCreationTokens;
+    totalCacheRead += continuation.cacheReadTokens;
     totalOutput += continuation.outputTokens;
   }
 
   console.log(`[PROMAX_AI] 📥 Resposta recebida da IA (${rawContent.length} chars). Validando JSON...`);
 
-  const totalTokens = (totalInput + totalOutput) > 0 ? (totalInput + totalOutput) : 25000;
-  console.log(`[PROMAX_AI] 📊 Tokens utilizados: input=${totalInput} output=${totalOutput} total=${totalTokens}`);
+  const allInput = totalInput + totalCacheWrite + totalCacheRead;
+  const totalTokens = (allInput + totalOutput) > 0 ? (allInput + totalOutput) : 25000;
+  console.log(`[PROMAX_AI] 📊 Tokens: input=${totalInput} cache_write=${totalCacheWrite} cache_read=${totalCacheRead} output=${totalOutput} total=${totalTokens}`);
 
   try {
     const appData = parsePromaxJson(rawContent);
 
-    if (!appData.name_app || !Array.isArray(appData.files)) {
-      throw new Error("Estrutura do JSON inválida (faltam name_app ou files)");
+    const hasFiles = Array.isArray(appData.files) && appData.files.length > 0;
+    const hasPatches = Array.isArray(appData.patches) && appData.patches.length > 0;
+    if (!appData.name_app || (!hasFiles && !hasPatches)) {
+      throw new Error("Estrutura do JSON inválida (faltam name_app, files ou patches)");
+    }
+
+    if (existingContext?.rawFiles || hasPatches) {
+      appData.files = applyPatchesAndMergeFiles(appData, existingContext?.rawFiles || []);
     }
 
     appData.tokens_usados = totalTokens;

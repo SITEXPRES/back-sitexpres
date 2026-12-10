@@ -1,6 +1,7 @@
 import dotenv from "dotenv";
 import fs from "fs/promises";
 import { gerarAplicacaoPromax } from "./promaxService.js";
+import { buildProjectContextSummary, saveProjectContext, loadProjectContext } from "./promaxContextService.js";
 import { configurarProxySubdominio } from "../controllers/integracao_directadmin.js";
 
 dotenv.config();
@@ -108,8 +109,9 @@ export async function executarFluxoPromax({ prompt, id_projeto, userId, mockCode
   // Define nome único e imutável do projeto
   const uniqueProjectName = existingMetadata?.projectName || `crm_${id_projeto || Math.floor(Math.random() * 1000)}`;
 
-  // PASSO 0: Se for edição, monta o contexto com o código anterior
+  // PASSO 0: Se for edição, monta o contexto com o código anterior e o .json/.md salvo
   let existingContext = null;
+  let savedProjectContext = null;
   if (existingMetadata) {
     console.log(`[MAESTRO] 🔄 Identificado sistema Promax existente: ${uniqueProjectName}. Coletando código anterior...`);
     let vpsFiles = [];
@@ -117,12 +119,18 @@ export async function executarFluxoPromax({ prompt, id_projeto, userId, mockCode
       vpsFiles = await fetchAppFilesFromVPS(uniqueProjectName);
     } catch (e) {}
 
-    const indexJs = (existingFiles && Array.isArray(existingFiles) ? existingFiles.find(f => f.path === 'index.js')?.content : null) 
-      || vpsFiles.find(f => f.path === 'index.js')?.content 
+    savedProjectContext = await loadProjectContext(id_projeto);
+
+    const baseRawFiles = (existingFiles && Array.isArray(existingFiles) && existingFiles.length > 0)
+      ? existingFiles
+      : vpsFiles;
+
+    const indexJs = baseRawFiles.find(f => f.path === 'index.js')?.content
+      || vpsFiles.find(f => f.path === 'index.js')?.content
       || null;
 
-    const indexHtml = (existingFiles && Array.isArray(existingFiles) ? existingFiles.find(f => f.path === 'public/index.html')?.content : null) 
-      || vpsFiles.find(f => f.path === 'public/index.html')?.content 
+    const indexHtml = baseRawFiles.find(f => f.path === 'public/index.html')?.content
+      || vpsFiles.find(f => f.path === 'public/index.html')?.content
       || null;
 
     existingContext = {
@@ -130,9 +138,11 @@ export async function executarFluxoPromax({ prompt, id_projeto, userId, mockCode
       descricao: existingMetadata.descricao,
       database: existingMetadata.database,
       codigoAtual: indexJs,
-      htmlAtual: indexHtml
+      htmlAtual: indexHtml,
+      rawFiles: baseRawFiles,
+      contextMarkdown: savedProjectContext?.markdown || null
     };
-    console.log(`[MAESTRO] 🔄 Contexto existente preparado (index.js: ${!!indexJs}, html: ${!!indexHtml})`);
+    console.log(`[MAESTRO] 🔄 Contexto existente preparado (index.js: ${!!indexJs}, html: ${!!indexHtml}, contextCache: ${!!savedProjectContext})`);
   }
 
   // PASSO 1: Geração de Código pela IA (ou uso de mock para teste)
@@ -143,6 +153,21 @@ export async function executarFluxoPromax({ prompt, id_projeto, userId, mockCode
   } else {
     console.log(`[MAESTRO] 🧠 Solicitando código à IA Claude (Modo: ${existingContext ? 'EDIÇÃO INCREMENTAL' : 'CRIAÇÃO INICIAL'})...`);
     appData = await gerarAplicacaoPromax(prompt, existingContext);
+  }
+
+  // Salva/atualiza o contexto leve do projeto em .json e .md para futuras consultas e edições
+  const summaryToSave = buildProjectContextSummary({
+    projectId: id_projeto,
+    projectName: existingMetadata?.projectName || appData.name_app || uniqueProjectName,
+    descricao: appData.descricao || existingMetadata?.descricao,
+    database: existingMetadata?.database,
+    files: appData.files || [],
+    lastPrompt: prompt,
+    previousContext: savedProjectContext,
+  });
+  const savedCtxFiles = await saveProjectContext(id_projeto, summaryToSave);
+  if (savedCtxFiles) {
+    console.log(`[MAESTRO] 💾 Contexto do projeto atualizado: ${savedCtxFiles.jsonPath} & .md`);
   }
 
   // Injeta imagens enviadas pelo usuário em public/images/ da aplicação
@@ -163,7 +188,10 @@ export async function executarFluxoPromax({ prompt, id_projeto, userId, mockCode
     }
   }
 
-  const finalProjectName = existingMetadata?.projectName || (appData.name_app ? `${appData.name_app.replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase()}_${id_projeto}` : uniqueProjectName);
+  const slugBase = appData.name_app
+    ? appData.name_app.replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase().slice(0, 24).replace(/[_-]+$/, '')
+    : '';
+  const finalProjectName = existingMetadata?.projectName || (slugBase ? `${slugBase}_${id_projeto}` : uniqueProjectName);
 
   // PASSO 2: Provisionamento do Banco de Dados (ou reuso do banco existente)
   let dbResult;
@@ -192,6 +220,7 @@ export async function executarFluxoPromax({ prompt, id_projeto, userId, mockCode
     DB_PORT: dbResult.internalPort || 5432,
     DB_USER: dbResult.dbUser,
     DB_PASS: dbResult.dbPass,
+    DB_PASSWORD: dbResult.dbPass,
     DB_NAME: dbResult.dbName,
     DATABASE_URL: `postgres://${dbResult.dbUser}:${dbResult.dbPass}@${dbResult.internalHost}:${dbResult.internalPort || 5432}/${dbResult.dbName}`
   };

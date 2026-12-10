@@ -2001,6 +2001,7 @@ export async function aguardarSiteOnline(url, { tipo = 'site', maxTentativas = 1
       const response = await axios.get(probeUrl, {
         timeout: 3000,
         validateStatus: () => true,
+        httpsAgent: new https.Agent({ rejectUnauthorized: false }),
         headers: {
           'Cache-Control': 'no-cache, no-store, must-revalidate',
           'Pragma': 'no-cache',
