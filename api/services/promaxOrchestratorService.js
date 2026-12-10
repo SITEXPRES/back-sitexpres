@@ -199,7 +199,7 @@ export async function executarFluxoPromax({ prompt, id_projeto, userId, mockCode
     console.log(`[MAESTRO] ♻️ Reutilizando banco de dados existente: ${existingMetadata.database.name}`);
     dbResult = {
       container: existingMetadata.containers?.db || `sitexpress-${finalProjectName}-db`,
-      internalHost: existingMetadata.containers?.db || `sitexpress-${finalProjectName}-db`,
+      internalHost: existingMetadata.database?.internal_host || existingMetadata.containers?.db || `sitexpress-${finalProjectName}-db`,
       internalPort: 5432,
       externalPort: existingMetadata.database.port_externa || existingMetadata.database.porta_externa,
       dbUser: existingMetadata.database.user,
