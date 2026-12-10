@@ -151,10 +151,72 @@ function gerarEmailTemplate({
     `;
 }
 
+async function carregarPrecosPlanos() {
+    let starterCredits = 100;
+    let starterPrice = 29.90;
+    let proCredits = 500;
+    let proPrice = 79.90;
+    try {
+        const res = await pool.query(
+            `SELECT setting_key, setting_value FROM public.admin_settings
+             WHERE setting_key IN ('plan_starter_credits','plan_starter_price','plan_pro_credits','plan_pro_price')`
+        );
+        const s = {};
+        for (const row of res.rows) {
+            let v = row.setting_value;
+            if (typeof v === 'string') { try { v = JSON.parse(v); } catch (_) {} }
+            s[row.setting_key] = v;
+        }
+        starterCredits = parseInt(s.plan_starter_credits, 10) || 100;
+        starterPrice = parseFloat(s.plan_starter_price) || 29.90;
+        proCredits = parseInt(s.plan_pro_credits, 10) || 500;
+        proPrice = parseFloat(s.plan_pro_price) || 79.90;
+    } catch (_) {}
+    return { starterCredits, starterPrice, proCredits, proPrice };
+}
+
+/**
+ * Gera fatura pendente para assinaturas ativas (inclusive ativadas manualmente pelo ADM)
+ * que estejam a <= 3 dias de expirar e ainda não tenham fatura pendente.
+ */
+async function sincronizarFaturasDeAssinaturasExpirando() {
+    const subs = await pool.query(`
+        SELECT us.user_id, us.plan, us.expires_at
+        FROM public.user_subscriptions us
+        WHERE us.is_active = true
+          AND us.plan IS NOT NULL
+          AND us.plan <> 'free'
+          AND us.expires_at IS NOT NULL
+          AND DATE(us.expires_at) <= CURRENT_DATE + INTERVAL '3 days'
+          AND NOT EXISTS (
+              SELECT 1 FROM public.transactions t
+              WHERE t.user_id = us.user_id AND t.status = 'pending'
+          )
+    `);
+    if (subs.rows.length === 0) return;
+
+    const precos = await carregarPrecosPlanos();
+    for (const sub of subs.rows) {
+        const isStarter = sub.plan === 'site_page' || sub.plan === 'starter';
+        const credits = isStarter ? precos.starterCredits : precos.proCredits;
+        const price = isStarter ? precos.starterPrice : precos.proPrice;
+        const txid = `PENDING-SUB-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+
+        await pool.query(
+            `INSERT INTO public.transactions (
+                user_id, type, status, description, credits, monetary_value, payment_method, payment_id, value, due_date
+            ) VALUES ($1, 'purchase_credits', 'pending', 'Mensalidade Sitexpres - Renovação', $2, $3, 'PIX', $4, $5, $6)`,
+            [sub.user_id, credits, price, txid, price, sub.expires_at]
+        );
+        console.log(`🧾 Fatura pendente gerada para assinatura expirando (user_id=${sub.user_id}, plano=${sub.plan}, R$ ${price})`);
+    }
+}
+
 async function notificarClientes() {
     console.log(`--- [${new Date().toLocaleString()}] Iniciando Régua Automática de Cobrança e Bloqueio ---`);
     
     try {
+        await sincronizarFaturasDeAssinaturasExpirando();
         const frontendUrl = process.env.FRONTEND_URL || 'https://app.sitexpres.com.br';
         const isTest = process.argv.includes('test');
 
@@ -316,15 +378,16 @@ async function notificarClientes() {
             // ETAPA 6: D+3 (3 dias de atraso ou mais - BLOQUEIO AUTOMÁTICO)
             // ─────────────────────────────────────────────────────────────
             else if (diffDias <= -3) {
+                const creditosFatura = parseInt(fatura.credits, 10) || 100;
                 isDowngrade = true;
-                assunto = `🔒 Serviços Suspensos: Conta alterada para o plano Grátis`;
+                assunto = `🔒 Serviços Suspensos: Plano suspenso por falta de pagamento`;
                 emailHtml = gerarEmailTemplate({
                     badgeText: 'Serviços Suspensos',
                     badgeBg: '#7f1d1d',
                     titulo: 'Serviços Temporariamente Suspensos 🔒',
                     clienteNome: fatura.name,
                     valor: valorFatura,
-                    mensagemPrincipal: `O período de tolerância encerrou-se e sua fatura de <strong>R$ ${valorFatura}</strong> não foi paga.<br>Por esse motivo, os seus recursos premium foram <strong>temporariamente suspensos</strong> e a sua conta retornou ao plano Grátis.`,
+                    mensagemPrincipal: `O período de tolerância encerrou-se e sua fatura de <strong>R$ ${valorFatura}</strong> não foi paga.<br>Por esse motivo, os seus recursos e hospedagem foram <strong>temporariamente suspensos</strong> até a regularização do pagamento.`,
                     destaques: [
                         'Hospedagem e domínios oficiais vinculados foram desativados',
                         'Exportação de código (Download ZIP e integração GitHub) bloqueadas',
@@ -333,7 +396,7 @@ async function notificarClientes() {
                     ],
                     botaoTexto: `REATIVAR HOSPEDAGEM E SERVIÇOS AGORA`,
                     botaoUrl: linkFaturas,
-                    alertaAviso: '🔒 Para reativar seu site online e receber 100 créditos no mesmo instante, quite sua fatura pendente no painel.',
+                    alertaAviso: `🔒 Para reativar seu site online e receber ${creditosFatura} créditos no mesmo instante, quite sua fatura pendente no painel.`,
                     rodapeAviso: 'Assim que o PIX for pago, todo o sistema é restabelecido automaticamente.'
                 });
             } else if (isTest) {
