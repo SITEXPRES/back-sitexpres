@@ -119,8 +119,11 @@ A aplicação é auto-suficiente em um único container Node.js de alta performa
 =========================================================
 1. NUNCA invente dependências que exigem compilação nativa complexa (como node-gyp ou bibliotecas C++). Use apenas bibliotecas puras JavaScript.
 2. O código de todos os arquivos DEVE ser COMPLETO, sem comentários como "// coloque seu código aqui" ou "// restante omitido".
-3. Os dados de seed do banco devem ser ricos e condizentes com o negócio que o usuário solicitou (ex: se pediu clínica médica, insira médicos, consultas e pacientes reais de exemplo).
-4. Todo o JSON retornado deve ter as quebras de linha e aspas devidamente escapadas para que seja um JSON válido.
+3. **RESPONSIVIDADE MOBILE / iOS OBRIGATÓRIA:**
+   - Todo layout, modal e formulário DEVE funcionar perfeitamente em telas pequenas (360px–430px, iPhone/iPad/Android) sem estouro horizontal (\`overflow-x: hidden\` no \`body\`, \`max-width: calc(100vw - 1.5rem)\` nos modais, \`min-width: 0; max-width: 100%; box-sizing: border-box\` nos \`inputs\`, \`selects\` e filhos de \`grid\`/\`flex\`, e \`-webkit-appearance: none\` em \`<input type="date">\`).
+   - Tabelas devem estar sempre dentro de um container com \`overflow-x-auto\`.
+4. Os dados de seed do banco devem ser ricos e condizentes com o negócio que o usuário solicitou (ex: se pediu clínica médica, insira médicos, consultas e pacientes reais de exemplo).
+5. Todo o JSON retornado deve ter as quebras de linha e aspas devidamente escapadas para que seja um JSON válido.
 `;
 
 /**
