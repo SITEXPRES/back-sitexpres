@@ -146,6 +146,9 @@ class EmissorNfse
                 ]
             ];
 
+            // Margem de segurança de 3 minutos para evitar erro E0008 por diferença de relógio com a SefinNacional
+            $emissaoTimestamp = time() - 180;
+
             // =========================
             // DPS
             // =========================
@@ -154,11 +157,11 @@ class EmissorNfse
                 'infDPS' => [
                     '@Id' => $idDps,
                     'tpAmb' => $this->context->ambiente->value,
-                    'dhEmi' => date('c'),
+                    'dhEmi' => date('c', $emissaoTimestamp),
                     'verAplic' => 'SDK-PHP-1.0',
                     'serie' => $serie,
                     'nDPS' => $numero,
-                    'dCompet' => date('Y-m-d'),
+                    'dCompet' => date('Y-m-d', $emissaoTimestamp),
                     'tpEmit' => 1,
                     'cLocEmi' => $this->codigoMunicipio,
 
