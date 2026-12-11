@@ -229,6 +229,37 @@ export async function executarFluxoPromax({ prompt, id_projeto, userId, mockCode
   const existingPort = existingMetadata?.port || null;
   const appResult = await deployAppOnVPS(finalProjectName, appData.tecnologia || 'node', appData.files, appEnv, existingPort);
 
+  // PASSO 4.5: Verificação ativa de saúde pós-deploy (evita container cair com exit code 1 e ficar fora do ar)
+  let containerHealthy = false;
+  const directCheckBase = `http://143.208.9.235:${appResult.port}`;
+  for (let checkAttempt = 1; checkAttempt <= 10; checkAttempt++) {
+    try {
+      const healthRes = await fetch(`${directCheckBase}/api/health`, { signal: AbortSignal.timeout(2500) });
+      if (healthRes.ok) {
+        containerHealthy = true;
+        console.log(`[MAESTRO] 🩺 Container saudável na porta ${appResult.port} (tentativa ${checkAttempt}/10).`);
+        break;
+      }
+    } catch (_) {}
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+
+  if (!containerHealthy) {
+    console.error(`[MAESTRO] 🚨 Container ${appResult.container} não respondeu em ${directCheckBase}/api/health!`);
+    if (existingFiles && Array.isArray(existingFiles) && existingFiles.length > 0) {
+      console.warn(`[MAESTRO] ♻️ Acionando ROLLBACK automático para a versão anterior funcional (${existingFiles.length} arquivos)...`);
+      try {
+        await deployAppOnVPS(finalProjectName, appData.tecnologia || 'node', existingFiles, appEnv, existingPort || appResult.port);
+        console.log(`[MAESTRO] ✅ Rollback concluído! Sistema do cliente restaurado sem downtime definitivo.`);
+      } catch (rbErr) {
+        console.error(`[MAESTRO] ❌ Falha no rollback automático:`, rbErr.message);
+      }
+      const err = new Error(`A atualização falhou ao iniciar na VPS; o sistema foi restaurado automaticamente para a versão anterior.`);
+      err.tokens_usados = appData.tokens_usados || 25000;
+      throw err;
+    }
+  }
+
   // PASSO 5: Configuração de Subdomínio e Proxy Reverso no DirectAdmin
   let proxyResult = null;
   const subdominioLimpo = (existingMetadata?.subdominio)

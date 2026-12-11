@@ -1229,6 +1229,16 @@ ${html}
           const totalMs = Date.now() - jobStartTime;
           console.error(`[${new Date().toISOString()}] [JOB:${jobId}] ❌ ERRO após ${(totalMs / 1000).toFixed(1)}s:`, error.message);
           console.error(error);
+
+          if (error?.tokens_usados > 0) {
+            try {
+              logStep(jobId, `💰 Contabilizando tokens consumidos na tentativa/reparo: ${error.tokens_usados} para userId=${userId}`);
+              await uso_creditos(userId, error.tokens_usados, id_projeto);
+            } catch (credErr) {
+              console.error("[PROMAX] ⚠️ Erro ao descontar créditos de reparo:", credErr.message);
+            }
+          }
+
           const isFin = isFinancialError(error);
           const userFacingError = isFin
             ? MENSAGEM_CLIENTE_FINANCEIRO

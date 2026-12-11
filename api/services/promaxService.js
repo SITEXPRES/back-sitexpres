@@ -1,5 +1,9 @@
 import Anthropic from "@anthropic-ai/sdk";
 import dotenv from "dotenv";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { execFileSync } from "child_process";
 import { PROMAX_SYSTEM_PROMPT, buildPromaxMessages } from "../prompts/promax_system_prompt.js";
 
 dotenv.config();
@@ -142,13 +146,14 @@ function applyPatchesAndMergeFiles(appData, existingFiles = []) {
         continue;
       }
       if (target.content.includes(p.search)) {
-        target.content = target.content.replace(p.search, p.replace);
+        // Callback evita interpretação de padrões especiais ($', $&, $1) em queries SQL ($1, '=$')
+        target.content = target.content.replace(p.search, () => p.replace);
         appliedPatches++;
       } else {
         const normContent = target.content.replace(/\r\n/g, "\n");
         const normSearch = p.search.replace(/\r\n/g, "\n");
         if (normContent.includes(normSearch)) {
-          target.content = normContent.replace(normSearch, p.replace);
+          target.content = normContent.replace(normSearch, () => p.replace);
           appliedPatches++;
         } else {
           console.warn(`[PROMAX_AI] ⚠️ Patch não aplicado em ${p.path}: trecho SEARCH não encontrado.`);
@@ -162,6 +167,141 @@ function applyPatchesAndMergeFiles(appData, existingFiles = []) {
   }
 
   return Array.from(fileMap.values());
+}
+
+/**
+ * Valida a sintaxe dos arquivos gerados (package.json, arquivos .js/.mjs/.cjs e <script> inline no HTML)
+ * antes de subir para o Docker na VPS.
+ */
+export function validatePromaxFiles(files = []) {
+  const errors = [];
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "promax-check-"));
+
+  try {
+    for (const file of files) {
+      if (!file?.path || typeof file.content !== "string") continue;
+      if (file.encoding === "base64") continue;
+
+      if (file.path === "package.json") {
+        try {
+          JSON.parse(file.content);
+        } catch (err) {
+          errors.push({ path: file.path, message: `package.json inválido: ${err.message}` });
+        }
+        continue;
+      }
+
+      if (/\.(js|mjs|cjs)$/i.test(file.path)) {
+        const tmpFile = path.join(tmpDir, path.basename(file.path));
+        fs.writeFileSync(tmpFile, file.content, "utf8");
+        try {
+          execFileSync(process.execPath, ["--check", tmpFile], { stdio: "pipe", encoding: "utf8" });
+        } catch (err) {
+          const detail = (err.stderr || err.stdout || err.message || "").toString().trim();
+          errors.push({ path: file.path, message: detail });
+        }
+        continue;
+      }
+
+      if (/\.html?$/i.test(file.path)) {
+        const scriptRegex = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+        let match;
+        let scriptIdx = 0;
+        while ((match = scriptRegex.exec(file.content)) !== null) {
+          const attrs = match[1] || "";
+          const code = match[2] || "";
+          if (/\bsrc\s*=/i.test(attrs) || !code.trim()) continue;
+          const typeMatch = attrs.match(/\btype\s*=\s*["']([^"']+)["']/i);
+          const scriptType = typeMatch ? typeMatch[1].toLowerCase() : "text/javascript";
+          if (!["text/javascript", "application/javascript", "module"].includes(scriptType)) continue;
+
+          scriptIdx++;
+          const ext = scriptType === "module" ? ".mjs" : ".js";
+          const tmpScript = path.join(tmpDir, `inline_${scriptIdx}${ext}`);
+          fs.writeFileSync(tmpScript, code, "utf8");
+          try {
+            execFileSync(process.execPath, ["--check", tmpScript], { stdio: "pipe", encoding: "utf8" });
+          } catch (err) {
+            const detail = (err.stderr || err.stdout || err.message || "").toString().trim();
+            errors.push({ path: file.path, message: `Script inline #${scriptIdx}: ${detail}` });
+          }
+        }
+      }
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  return errors;
+}
+
+/**
+ * Tenta corrigir automaticamente erros de sintaxe/JSON chamando a IA Claude
+ * com o diagnóstico exato do erro e contabilizando os tokens gastos.
+ */
+async function autoRepairPromaxFiles({ files, errors, projectName, model, maxTokens }) {
+  let currentFiles = files;
+  let currentErrors = errors;
+  let repairTokens = 0;
+  const maxAttempts = 2;
+
+  for (let attempt = 1; attempt <= maxAttempts && currentErrors.length > 0; attempt++) {
+    console.warn(`[PROMAX_AUTOFIX] 🛠️ Detectado(s) ${currentErrors.length} erro(s) de sintaxe. Tentativa de autocorreção ${attempt}/${maxAttempts}...`);
+
+    const brokenPaths = new Set(currentErrors.map((e) => e.path));
+    const brokenContext = currentFiles
+      .filter((f) => brokenPaths.has(f.path))
+      .map((f) => `--- ARQUIVO: ${f.path} ---\n${f.content}`)
+      .join("\n\n");
+
+    const errorReport = currentErrors
+      .map((e) => `- Arquivo: ${e.path}\n  Erro: ${e.message}`)
+      .join("\n");
+
+    const repairPrompt = `OS ARQUIVOS GERADOS APRESENTARAM ERRO DE SINTAXE/COMPILAÇÃO E NÃO PODEM SUBIR NO DOCKER ASSIM.
+Corrija IMEDIATAMENTE os erros listados abaixo mantendo 100% das funcionalidades intactas.
+
+[ERROS DETECTADOS PELO NODE.JS]
+${errorReport}
+
+[CONTEÚDO ATUAL DOS ARQUIVOS COM ERRO]
+${brokenContext}
+
+Retorne EXCLUSIVAMENTE um JSON válido (sem markdown) no formato:
+{
+  "name_app": "${projectName || "app_reparado"}",
+  "tecnologia": "node",
+  "descricao": "Autocorreção de sintaxe",
+  "files": [
+    { "path": "caminho/do/arquivo.js", "content": "código completo corrigido..." }
+  ]
+}
+(Ou use "patches": [{ "path": "...", "search": "...", "replace": "..." }] se preferir correção cirúrgica.)`;
+
+    const pass = await streamClaudeResponse({
+      model,
+      maxTokens,
+      messages: [{ role: "user", content: repairPrompt }],
+      useThinking: false,
+    });
+
+    const passTokens = (pass.inputTokens || 0) + (pass.cacheCreationTokens || 0) + (pass.cacheReadTokens || 0) + (pass.outputTokens || 0);
+    repairTokens += passTokens;
+
+    try {
+      const repairedData = parsePromaxJson(pass.text);
+      currentFiles = applyPatchesAndMergeFiles(repairedData, currentFiles);
+      currentErrors = validatePromaxFiles(currentFiles);
+      if (currentErrors.length === 0) {
+        console.log(`[PROMAX_AUTOFIX] ✅ Código corrigido automaticamente na tentativa ${attempt}! (+${repairTokens} tokens contabilizados)`);
+        return { files: currentFiles, repairTokens };
+      }
+    } catch (parseErr) {
+      console.warn(`[PROMAX_AUTOFIX] ⚠️ Falha ao parsear resposta de reparo (${attempt}):`, parseErr.message);
+    }
+  }
+
+  return { files: currentFiles, repairTokens, remainingErrors: currentErrors };
 }
 
 async function streamClaudeResponse({ model, maxTokens, messages, useThinking }) {
@@ -275,8 +415,29 @@ export async function gerarAplicacaoPromax(userPrompt, existingContext = null) {
       appData.files = applyPatchesAndMergeFiles(appData, existingContext?.rawFiles || []);
     }
 
-    appData.tokens_usados = totalTokens;
-    console.log(`[PROMAX_AI] ✅ Aplicação gerada com sucesso: ${appData.name_app} (${appData.files.length} arquivos | ${totalTokens} tokens)`);
+    // Valida sintaxe (JS / JSON / HTML inline) antes de enviar ao Docker; se quebrar, autocorrige e soma tokens
+    let finalTokens = totalTokens;
+    const syntaxErrors = validatePromaxFiles(appData.files);
+    if (syntaxErrors.length > 0) {
+      const repairRes = await autoRepairPromaxFiles({
+        files: appData.files,
+        errors: syntaxErrors,
+        projectName: appData.name_app,
+        model,
+        maxTokens,
+      });
+      finalTokens += repairRes.repairTokens || 0;
+      if (repairRes.remainingErrors && repairRes.remainingErrors.length > 0) {
+        const firstErr = repairRes.remainingErrors[0];
+        const err = new Error(`Erro de sintaxe não resolvido em ${firstErr.path}: ${firstErr.message}`);
+        err.tokens_usados = finalTokens;
+        throw err;
+      }
+      appData.files = repairRes.files;
+    }
+
+    appData.tokens_usados = finalTokens;
+    console.log(`[PROMAX_AI] ✅ Aplicação gerada e validada com sucesso: ${appData.name_app} (${appData.files.length} arquivos | ${finalTokens} tokens)`);
     return appData;
   } catch (parseError) {
     console.error("[PROMAX_AI] ❌ Erro ao parsear JSON retornado pela IA:", parseError.message);
